@@ -1,0 +1,21 @@
+name: Pak-Mutualfunds-NAV-data
+
+on:
+  schedule:
+    - cron: '10 16 * * *'
+permissions: {}
+
+jobs:
+  refresh:
+    if: vars.MUFAP_COLLECTION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      FUNDS_API_URL: ${{ vars.FUNDS_API_URL }}
+      FUNDS_REFRESH_SECRET: ${{ secrets.FUNDS_REFRESH_SECRET }}
+    steps:
+      - name: Collect nightly publications
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 120 \
+            --request POST --header "Authorization: Bearer $FUNDS_REFRESH_SECRET" \
+            "$FUNDS_API_URL"
