@@ -1,0 +1,8 @@
+{
+  "name": "pak-mutualfunds-nav-data",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "24.x" },
+  "scripts": { "test": "node --test" },
+  "dependencies": { "cheerio": "1.1.2" }
+}

@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import endpoint from './api/Pak-Mutualfunds-NAV-data.js'
+
+test('deployment entry point collects MUFAP HTML and serves the saved Upstash snapshot', async (t) => {
+  const settings = {
+    MUFAP_COLLECTION_ENABLED: 'true',
+    FUNDS_REFRESH_SECRET: 'fixture-secret',
+    UPSTASH_REDIS_REST_URL: 'https://redis.example.test',
+    UPSTASH_REDIS_REST_TOKEN: 'fixture-token',
+  }
+  for (const [name, value] of Object.entries(settings)) {
+    const previous = process.env[name]
+    process.env[name] = value
+    t.after(() => {
+      if (previous === undefined) delete process.env[name]
+      else process.env[name] = previous
+    })
+  }
+
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-30T16:10:00Z'))
+  const data = new Map()
+  const tabs = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === settings.UPSTASH_REDIS_REST_URL) {
+      assert.equal(options.method, 'POST')
+      assert.equal(options.headers.Authorization, 'Bearer fixture-token')
+      const [command, key, value, ...flags] = JSON.parse(options.body)
+      if (command === 'GET') return Response.json({ result: data.get(key) ?? null })
+      assert.equal(command, 'SET')
+      if (flags.length) {
+        assert.deepEqual(flags, ['NX', 'EX', 172800])
+        if (data.has(key)) return Response.json({ result: null })
+      }
+      data.set(key, value)
+      return Response.json({ result: 'OK' })
+    }
+
+    const source = new URL(url)
+    assert.equal(source.hostname, 'www.mufap.com.pk')
+    const tab = Number(source.searchParams.get('tab'))
+    tabs.push(tab)
+    const fields = Array(13).fill('10.00')
+    fields[0] = 'Example Fund'
+    fields[{ 1: 2, 3: 6, 5: 8 }[tab]] = '2026-12-29'
+    return new Response('<table><tr>' + fields.map((field) => '<td>' + field + '</td>').join('') + '</tr></table>')
+  })
+
+  const url = 'https://api.example.test/api/Pak-Mutualfunds-NAV-data'
+  assert.equal((await endpoint.fetch(new Request(url))).status, 503)
+  const post = () => new Request(url, { method: 'POST', headers: { Authorization: 'Bearer fixture-secret' } })
+  assert.equal((await endpoint.fetch(post())).status, 200)
+  const response = await endpoint.fetch(new Request(url))
+  assert.equal(response.status, 200)
+  const { publications } = await response.json()
+  assert.equal(publications.returns.rows[0][0], 'Example Fund')
+  assert.equal(publications.prices.rows['example fund'][2], '2026-12-29')
+  assert.deepEqual(publications.expenses.rows['example fund'], ['10.00', '2026-12-29'])
+  assert.equal((await endpoint.fetch(post())).status, 200)
+  assert.deepEqual(tabs, [1, 3, 5])
+})
