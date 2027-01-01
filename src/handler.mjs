@@ -1,4 +1,4 @@
-import { dailyTable } from './mufap.mjs'
+import { dailyTable, reportDiagnostic } from './mufap.mjs'
 
 export const fundFields = ['returns', 'prices', 'expenses']
 const snapshotKey = 'Pak-Mutualfunds-NAV-data:v1'
@@ -40,17 +40,23 @@ export function fundApi(store, options = {}) {
         readTable(tabs[i], previous?.publications?.[field], undefined, { allowMirror: false })))
       const publications = { ...previous?.publications }
       const failed = []
+      const diagnostics = {}
       results.forEach((result, i) => {
         const field = fundFields[i]
         if (result.status === 'fulfilled') publications[field] = result.value
-        else failed.push(field)
+        else {
+          failed.push(field)
+          diagnostics[field] = { tab: tabs[i], ...reportDiagnostic(result.reason) }
+        }
       })
       if (Object.keys(publications).length) {
         await store('SET', snapshotKey, JSON.stringify({
           schemaVersion: 1, mode: 'live', checkedAt, publications, failed,
         }))
       }
-      return reply(failed.length ? 503 : 200, { checkedAt, failed })
+      return reply(failed.length ? 503 : 200, {
+        checkedAt, failed, ...(failed.length ? { diagnostics } : {}),
+      })
     } catch {
       return reply(503, { error: 'Collection or storage unavailable' })
     }

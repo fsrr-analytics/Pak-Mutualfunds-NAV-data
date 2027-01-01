@@ -18,7 +18,9 @@ test('deployment entry point collects MUFAP HTML and serves the saved Upstash sn
     })
   }
 
-  t.mock.method(Date, 'now', () => Date.parse('2026-12-30T16:10:00Z'))
+  let now = Date.parse('2026-12-30T16:10:00Z')
+  let failReports = false
+  t.mock.method(Date, 'now', () => now)
   const data = new Map()
   const tabs = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -40,6 +42,11 @@ test('deployment entry point collects MUFAP HTML and serves the saved Upstash sn
     assert.equal(source.hostname, 'www.mufap.com.pk')
     const tab = Number(source.searchParams.get('tab'))
     tabs.push(tab)
+    if (failReports) {
+      if (tab === 1) return new Response('blocked', { status: 403, headers: { 'cf-mitigated': 'challenge' } })
+      if (tab === 3) throw new DOMException('Timeout', 'TimeoutError')
+      return new Response('<html><title>No report</title></html>')
+    }
     const fields = Array(13).fill('10.00')
     fields[0] = 'Example Fund'
     fields[{ 1: 2, 3: 6, 5: 8 }[tab]] = '2026-12-29'
@@ -58,4 +65,17 @@ test('deployment entry point collects MUFAP HTML and serves the saved Upstash sn
   assert.deepEqual(publications.expenses.rows['example fund'], ['10.00', '2026-12-29'])
   assert.equal((await endpoint.fetch(post())).status, 200)
   assert.deepEqual(tabs, [1, 3, 5])
+
+  now += 86_400_000
+  failReports = true
+  const failed = await endpoint.fetch(post())
+  assert.equal(failed.status, 503)
+  assert.deepEqual((await failed.json()).diagnostics, {
+    returns: { tab: 1, code: 'upstream_challenge', status: 403 },
+    prices: { tab: 3, code: 'upstream_timeout' },
+    expenses: { tab: 5, code: 'no_readable_rows' },
+  })
+  const snapshot = await (await endpoint.fetch(new Request(url))).json()
+  assert.deepEqual(snapshot.publications, publications)
+  assert.equal(snapshot.diagnostics, undefined)
 })
