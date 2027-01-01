@@ -28,14 +28,19 @@ export function fundApi(store, options = {}) {
     if (!enabled) return reply(409, { error: 'Live collection disabled' })
     try {
       const checkedAt = new Date(clock()).toISOString()
+      const diagnosticOnly = new URL(request.url).searchParams.get('mode') === 'diagnostic'
       const pakistanTime = new Date(Date.parse(checkedAt) + 5 * 3600000)
-      if (pakistanTime.getUTCHours() !== 21) {
-        return reply(409, { error: 'Collection is permitted only between 9 and 10 p.m. Pakistan time' })
+      const hour = pakistanTime.getUTCHours()
+      if (!diagnosticOnly && (hour < 1 || hour >= 5)) {
+        return reply(409, { error: 'Collection is permitted only from 1 a.m. to 5 a.m. Pakistan time' })
       }
       const day = pakistanTime.toISOString().slice(0, 10)
-      const previous = JSON.parse(await store('GET', snapshotKey))
-      const claimed = await store('SET', snapshotKey + ':run:' + day, '1', 'NX', 'EX', 172800)
-      if (claimed !== 'OK') return reply(200, { status: 'Already attempted today', day })
+      let previous
+      if (!diagnosticOnly) {
+        previous = JSON.parse(await store('GET', snapshotKey))
+        const claimed = await store('SET', snapshotKey + ':run:' + day, '1', 'NX', 'EX', 172800)
+        if (claimed !== 'OK') return reply(200, { status: 'Already attempted today', day })
+      }
       const results = await Promise.allSettled(fundFields.map((field, i) =>
         readTable(tabs[i], previous?.publications?.[field], undefined, { allowMirror: false })))
       const publications = { ...previous?.publications }
@@ -49,6 +54,15 @@ export function fundApi(store, options = {}) {
           diagnostics[field] = { tab: tabs[i], ...reportDiagnostic(result.reason) }
         }
       })
+      if (diagnosticOnly) {
+        const reports = Object.fromEntries(fundFields.map((field, i) => {
+          const publication = results[i].value
+          return [field, diagnostics[field] ?? {
+            tab: tabs[i], code: 'ok', date: publication.d, rows: Object.keys(publication.rows).length,
+          }]
+        }))
+        return reply(failed.length ? 503 : 200, { checkedAt, mode: 'diagnostic', failed, reports })
+      }
       if (Object.keys(publications).length) {
         await store('SET', snapshotKey, JSON.stringify({
           schemaVersion: 1, mode: 'live', checkedAt, publications, failed,

@@ -18,13 +18,15 @@ test('deployment entry point collects MUFAP HTML and serves the saved Upstash sn
     })
   }
 
-  let now = Date.parse('2026-12-30T16:10:00Z')
+  let now = Date.parse('2026-12-30T20:10:00Z')
   let failReports = false
   t.mock.method(Date, 'now', () => now)
   const data = new Map()
   const tabs = []
+  let redisCalls = 0
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url === settings.UPSTASH_REDIS_REST_URL) {
+      redisCalls++
       assert.equal(options.method, 'POST')
       assert.equal(options.headers.Authorization, 'Bearer fixture-token')
       const [command, key, value, ...flags] = JSON.parse(options.body)
@@ -78,4 +80,18 @@ test('deployment entry point collects MUFAP HTML and serves the saved Upstash sn
   const snapshot = await (await endpoint.fetch(new Request(url))).json()
   assert.deepEqual(snapshot.publications, publications)
   assert.equal(snapshot.diagnostics, undefined)
+
+  now = Date.parse('2027-01-01T07:00:00Z')
+  const beforeProbe = redisCalls
+  const probe = (headers) => new Request(url + '?mode=diagnostic', { method: 'POST', headers })
+  assert.equal((await endpoint.fetch(probe())).status, 401)
+  assert.equal((await endpoint.fetch(post())).status, 409)
+  const diagnosis = await endpoint.fetch(probe({ Authorization: 'Bearer fixture-secret' }))
+  assert.equal(diagnosis.status, 503)
+  const report = await diagnosis.json()
+  assert.equal(report.mode, 'diagnostic')
+  assert.equal(report.reports.returns.code, 'upstream_challenge')
+  assert.equal(report.reports.prices.code, 'upstream_timeout')
+  assert.equal(report.reports.expenses.code, 'no_readable_rows')
+  assert.equal(redisCalls, beforeProbe)
 })

@@ -1,8 +1,9 @@
 name: Pak-Mutualfunds-NAV-data
 
 on:
+  workflow_dispatch:
   schedule:
-    - cron: '10 16 * * *'
+    - cron: '10 20 * * *'
 permissions: {}
 
 jobs:
@@ -13,9 +14,13 @@ jobs:
     env:
       FUNDS_API_URL: ${{ vars.FUNDS_API_URL }}
       FUNDS_REFRESH_SECRET: ${{ secrets.FUNDS_REFRESH_SECRET }}
+      EVENT_NAME: ${{ github.event_name }}
     steps:
       - name: Collect nightly publications
         run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            FUNDS_API_URL="$FUNDS_API_URL?mode=diagnostic"
+          fi
           curl --fail-with-body --silent --show-error --max-time 120 \
             --request POST --header "Authorization: Bearer $FUNDS_REFRESH_SECRET" \
             "$FUNDS_API_URL"

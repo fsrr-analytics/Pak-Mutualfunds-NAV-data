@@ -23,7 +23,7 @@ test('authenticated nightly publication reads each report once and retains faile
     return 'OK'
   }
   const calls = []
-  let now = Date.parse('2026-12-30T16:10:00Z')
+  let now = Date.parse('2026-12-30T20:10:00Z')
   const api = fundApi(store, {
     enabled: true,
     secret: 'test-secret',
